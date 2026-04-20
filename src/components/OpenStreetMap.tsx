@@ -1,19 +1,71 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet.markercluster/dist/leaflet.markercluster';
 import 'leaflet.markercluster/dist/MarkerCluster.css';
-import { useMetro } from '@/contexts/MetroContext';
+import { DEFAULT_MAP_CENTER, useMetro } from '@/contexts/MetroContext';
 import { POI, BusLine } from '@/types/metro';
-import { useIsMobile } from '@/hooks/use-mobile';
 
-// Fix for default markers in Leaflet
-delete (L.Icon.Default.prototype as any)._getIconUrl;
+const defaultIconPrototype = L.Icon.Default.prototype as L.Icon.Default & {
+  _getIconUrl?: string;
+};
+
+delete defaultIconPrototype._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
   iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
   shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
 });
+
+const convertCoordinates = (coords: [number, number]): [number, number] => [coords[1], coords[0]];
+
+const calculateParallelOffset = (
+  p1: [number, number],
+  p2: [number, number],
+  offsetMeters: number,
+): [number, number] => {
+  const dx = p2[0] - p1[0];
+  const dy = p2[1] - p1[1];
+  const length = Math.sqrt(dx * dx + dy * dy);
+
+  if (length === 0) {
+    return p1;
+  }
+
+  const offsetDegrees = offsetMeters / 111111;
+  const perpX = (-dy / length) * offsetDegrees;
+  const perpY = (dx / length) * offsetDegrees;
+
+  return [p1[0] + perpX, p1[1] + perpY];
+};
+
+const createLocationButton = (leafletMap: L.Map) => {
+  const LocationControl = L.Control.extend({
+    onAdd: () => {
+      const button = L.DomUtil.create('button', 'location-button');
+      button.innerHTML = '📍';
+      button.style.fontSize = '20px';
+      button.style.padding = '8px';
+      button.style.width = '40px';
+      button.style.height = '40px';
+      button.style.borderRadius = '50%';
+      button.style.border = 'none';
+      button.style.backgroundColor = 'white';
+      button.style.boxShadow = '0 2px 4px rgba(0,0,0,0.2)';
+      button.style.cursor = 'pointer';
+      button.style.marginTop = '25px';
+      button.title = 'Show my location';
+
+      button.addEventListener('click', () => {
+        leafletMap.locate({ setView: true, maxZoom: 16 });
+      });
+
+      return button;
+    },
+  });
+
+  return new LocationControl({ position: 'topright' });
+};
 
 const OpenStreetMap = () => {
   const mapContainer = useRef<HTMLDivElement>(null);
@@ -23,84 +75,20 @@ const OpenStreetMap = () => {
   const busStops = useRef<L.CircleMarker[]>([]);
   const locationMarker = useRef<L.CircleMarker | null>(null);
   const locationCircle = useRef<L.Circle | null>(null);
-  const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
-  const { 
-    busLines, 
-    pois, 
+  const {
+    busLines,
+    pois,
     selectedCategory,
     selectedRoute,
-    setSelectedRoute, 
-    setSelectedPOI, 
-    mapCenter, 
+    setSelectedRoute,
+    setSelectedPOI,
+    mapCenter,
     setMapCenter,
     setVisibleRoutes,
     setSelectedBusStop,
-    selectedBusStop
+    selectedBusStop,
   } = useMetro();
-  const isMobile = useIsMobile();
 
-  // Convert [lng, lat] to [lat, lng] for Leaflet
-  const convertCoordinates = (coords: [number, number]): [number, number] => {
-    return [coords[1], coords[0]];
-  };
-
-  // Function to calculate parallel offset
-  const calculateParallelOffset = (p1: [number, number], p2: [number, number], offsetMeters: number): [number, number] => {
-    const dx = p2[0] - p1[0];
-    const dy = p2[1] - p1[1];
-    const length = Math.sqrt(dx * dx + dy * dy);
-    
-    if (length === 0) return p1;
-    
-    // Convert offset from meters to degrees (approximate)
-    const offsetDegrees = offsetMeters / 111111;
-    
-    // Calculate perpendicular vector
-    const perpX = -dy / length * offsetDegrees;
-    const perpY = dx / length * offsetDegrees;
-    
-    return [p1[0] + perpX, p1[1] + perpY];
-  };
-
-  // Function to offset a route path
-  const offsetPath = (coordinates: [number, number][], offsetMeters: number): [number, number][] => {
-    return coordinates.map((coord, i) => {
-      if (i === 0) return coord;
-      const prev = coordinates[i - 1];
-      return calculateParallelOffset(coord, prev, offsetMeters);
-    });
-  };
-
-  // Function to create location button
-  const createLocationButton = (map: L.Map) => {
-    const LocationControl = L.Control.extend({
-      onAdd: () => {
-        const button = L.DomUtil.create('button', 'location-button');
-        button.innerHTML = '📍';
-        button.style.fontSize = '20px';
-        button.style.padding = '8px';
-        button.style.width = '40px';
-        button.style.height = '40px';
-        button.style.borderRadius = '50%';
-        button.style.border = 'none';
-        button.style.backgroundColor = 'white';
-        button.style.boxShadow = '0 2px 4px rgba(0,0,0,0.2)';
-        button.style.cursor = 'pointer';
-        button.style.marginTop = '25px';
-        button.title = 'Show my location';
-
-        button.addEventListener('click', () => {
-          map.locate({ setView: true, maxZoom: 16 });
-        });
-
-        return button;
-      }
-    });
-
-    return new LocationControl({ position: 'topright' });
-  };
-
-  // Function to update location marker
   const updateLocationMarker = (latlng: L.LatLng, accuracy: number) => {
     if (locationMarker.current) {
       locationMarker.current.setLatLng(latlng);
@@ -129,52 +117,46 @@ const OpenStreetMap = () => {
     }
   };
 
-  // Initialize map
   useEffect(() => {
     if (!mapContainer.current || map.current) return;
 
-    const leafletCenter = convertCoordinates(mapCenter);
-    map.current = L.map(mapContainer.current, {
-      zoomControl: false
-    }).setView(leafletCenter, 14);
+    const leafletMap = L.map(mapContainer.current, {
+      zoomControl: false,
+    }).setView(convertCoordinates(DEFAULT_MAP_CENTER), 14);
+    map.current = leafletMap;
 
-    // Add map click handler to close route detail sheet
-    map.current.on('click', (e) => {
-      // Check if click was on a marker or polyline
+    const handleMapClick = (e: L.LeafletMouseEvent) => {
       const clickedDOMElement = document.elementFromPoint(e.originalEvent.clientX, e.originalEvent.clientY);
       const isMarkerClick = clickedDOMElement?.closest('.leaflet-marker-icon, .leaflet-interactive');
-      
-      // Only close if clicking directly on the map
+
       if (!isMarkerClick) {
+        setSelectedBusStop(null);
         setSelectedRoute(null);
         setSelectedPOI(null);
       }
-    });
+    };
+    leafletMap.on('click', handleMapClick);
 
-    // Create custom panes for proper z-indexing
-    map.current.createPane('routes');
-    map.current.createPane('selectedRoute');
-    map.current.createPane('markers');
-    
-    // Set z-index values to ensure proper layering
-    map.current.getPane('routes')!.style.zIndex = '350'; // Routes below everything
-    map.current.getPane('selectedRoute')!.style.zIndex = '375'; // Selected route slightly above but still below markers
-    map.current.getPane('markers')!.style.zIndex = '400'; // Markers and clusters on top
+    leafletMap.createPane('routes');
+    leafletMap.createPane('selectedRoute');
+    leafletMap.createPane('markers');
+    leafletMap.getPane('routes')!.style.zIndex = '350';
+    leafletMap.getPane('selectedRoute')!.style.zIndex = '375';
+    leafletMap.getPane('markers')!.style.zIndex = '400';
 
-    createLocationButton(map.current).addTo(map.current);
+    createLocationButton(leafletMap).addTo(leafletMap);
 
     L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png', {
       attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, © <a href="https://carto.com/attribution">CARTO</a>',
       maxZoom: 19,
       className: 'minimal-map',
-    }).addTo(map.current);
+    }).addTo(leafletMap);
 
-    map.current.on('locationfound', (e) => {
-      setUserLocation([e.latlng.lat, e.latlng.lng]);
+    const handleLocationFound = (e: L.LocationEvent) => {
       updateLocationMarker(e.latlng, e.accuracy);
-    });
+    };
+    leafletMap.on('locationfound', handleLocationFound);
 
-    // Create marker cluster group with custom styling and proper pane
     markerClusterGroup.current = L.markerClusterGroup({
       maxClusterRadius: 40,
       spiderfyOnMaxZoom: false,
@@ -202,7 +184,7 @@ const OpenStreetMap = () => {
       }
     });
 
-    map.current.addLayer(markerClusterGroup.current);
+    leafletMap.addLayer(markerClusterGroup.current);
 
     const style = document.createElement('style');
     style.textContent = `
@@ -250,10 +232,11 @@ const OpenStreetMap = () => {
     document.head.appendChild(style);
 
     return () => {
-      if (map.current) {
-        map.current.remove();
-        map.current = null;
-      }
+      leafletMap.off('click', handleMapClick);
+      leafletMap.off('locationfound', handleLocationFound);
+      leafletMap.remove();
+      map.current = null;
+
       if (locationMarker.current) {
         locationMarker.current.remove();
         locationMarker.current = null;
@@ -262,11 +245,12 @@ const OpenStreetMap = () => {
         locationCircle.current.remove();
         locationCircle.current = null;
       }
-      document.head.removeChild(style);
+      if (style.parentNode) {
+        style.parentNode.removeChild(style);
+      }
     };
-  }, []);
+  }, [setSelectedBusStop, setSelectedPOI, setSelectedRoute]);
 
-  // Update map center when context changes
   useEffect(() => {
     if (map.current) {
       const leafletCenter = convertCoordinates(mapCenter);
@@ -274,19 +258,15 @@ const OpenStreetMap = () => {
     }
   }, [mapCenter]);
 
-  // Add bus lines to map
   useEffect(() => {
     if (!map.current) return;
 
-    // Process bus lines immediately
-    requestAnimationFrame(() => {
-      // Clear existing bus routes and stops
+    const frameId = window.requestAnimationFrame(() => {
       busRoutes.current.forEach(route => map.current?.removeLayer(route));
       busStops.current.forEach(stop => map.current?.removeLayer(stop));
       busRoutes.current = [];
       busStops.current = [];
 
-      // Find overlapping route segments
       const routeGroups = new Map<string, BusLine[]>();
       busLines.forEach(line => {
         line.coordinates.forEach((coord, i) => {
@@ -300,14 +280,12 @@ const OpenStreetMap = () => {
         });
       });
 
-      // Draw routes immediately
       busLines.forEach(line => {
         const isSelected = selectedRoute?.id === line.id;
         const opacity = isSelected ? 0.9 : 0.4;
         const weight = isSelected ? 4 : 3;
 
-        // Create offset path for overlapping segments
-        let offsetCoords: [number, number][] = [];
+        const offsetCoords: [number, number][] = [];
         line.coordinates.forEach((coord, i) => {
           if (i === 0) {
             offsetCoords.push(coord);
@@ -328,7 +306,6 @@ const OpenStreetMap = () => {
           }
         });
 
-        // Draw route with proper pane assignment
         const polyline = L.polyline(offsetCoords.map(coord => convertCoordinates(coord)), {
           color: line.color,
           weight: weight,
@@ -337,52 +314,25 @@ const OpenStreetMap = () => {
         }).addTo(map.current!);
 
         polyline.on('click', () => {
+          setSelectedBusStop(null);
           setSelectedRoute(line);
-          setSelectedPOI(null); // Close POI sheet when route is selected
+          setSelectedPOI(null);
         });
 
         busRoutes.current.push(polyline);
 
-        // Draw stops only for selected route
         if (isSelected) {
           line.stops.forEach(stop => {
             const isStopSelected = selectedBusStop?.id === stop.id;
-            console.log(selectedBusStop)
             const stopMarker = L.circleMarker(convertCoordinates(stop.coordinates), {
               color: line.color,
-              fillColor: isStopSelected ? '#FFD700' : '#FFFFFF', // Highlight selected stop with gold color
+              fillColor: isStopSelected ? '#FFD700' : '#FFFFFF',
               fillOpacity: 1,
-              radius: isStopSelected ? 8 : 5, // Increase radius for selected stop
+              radius: isStopSelected ? 8 : 5,
               weight: 2,
               opacity: 1,
               pane: 'selectedRoute'
             }).addTo(map.current!);
-
-            // if (isStopSelected) {
-            //   const mapIcon = L.divIcon({
-            //     html: `<div style="
-            //       width: 24px; 
-            //       height: 24px; 
-            //       background: #FFD700; 
-            //       border-radius: 50%; 
-            //       display: flex; 
-            //       align-items: center; 
-            //       justify-content: center; 
-            //       box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-            //       font-size: 16px;
-            //       color: white;
-            //     ">📍</div>`,
-            //     className: 'selected-stop-icon',
-            //     iconSize: [24, 24],
-            //     iconAnchor: [12, 12],
-            //     popupAnchor: [0, -12]
-            //   });
-
-            //   L.marker(convertCoordinates(stop.coordinates), {
-            //     icon: mapIcon,
-            //     pane: 'selectedRoute'
-            //   }).addTo(map.current!);
-            // }
 
             stopMarker.on('click', () => {
               setSelectedBusStop(stop);
@@ -394,13 +344,23 @@ const OpenStreetMap = () => {
         }
       });
     });
-  }, [busLines, selectedRoute, setSelectedRoute, setSelectedPOI, setMapCenter, selectedBusStop]);
 
-  // Update POI markers
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [
+    busLines,
+    selectedBusStop,
+    selectedRoute,
+    setMapCenter,
+    setSelectedBusStop,
+    setSelectedPOI,
+    setSelectedRoute,
+  ]);
+
   useEffect(() => {
     if (!map.current || !markerClusterGroup.current) return;
 
-    // Clear existing markers
     markerClusterGroup.current.clearLayers();
 
     const filteredPOIs = pois.filter(poi => poi.category === selectedCategory);
@@ -432,15 +392,15 @@ const OpenStreetMap = () => {
       });
 
       marker.on('click', () => {
+        setSelectedBusStop(null);
         setSelectedPOI(poi);
         setMapCenter(poi.coordinates);
       });
 
       markerClusterGroup.current.addLayer(marker);
     });
-  }, [selectedCategory, pois, setSelectedPOI, setMapCenter]);
+  }, [pois, selectedCategory, setMapCenter, setSelectedBusStop, setSelectedPOI]);
 
-  // Handle map movement
   useEffect(() => {
     if (!map.current) return;
 
@@ -459,6 +419,7 @@ const OpenStreetMap = () => {
     };
 
     map.current.on('moveend', handleMoveEnd);
+    handleMoveEnd();
     
     return () => {
       map.current?.off('moveend', handleMoveEnd);

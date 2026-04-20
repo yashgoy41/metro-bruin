@@ -190,7 +190,7 @@ export const pois: POI[] = [
   {
     id: "cafe-maru-espresso-bar",
     name: "Maru Espresso Bar",
-    coordinates: [-118.398278514980879, 34.068092022778984],
+    coordinates: [-118.398279, 34.068092],
     category: "cafes",
     description: "Minimalist café focusing on high-quality espresso drinks and a serene atmosphere.",
     rating: 4.7,
@@ -385,7 +385,7 @@ export const pois: POI[] = [
   },
   {
     id: "cafe-mudwtr-gather",
-    name: "MUD\WTR :gather",
+    name: "MUDWTR :gather",
     coordinates: [-118.48417401921381, 34.00303725438745],
     category: "cafes",
     description: "Mindfulness studio and café offering coffee alternatives and wellness events.",

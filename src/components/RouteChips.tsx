@@ -1,13 +1,22 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { useMetro } from '@/contexts/MetroContext';
+import { BusLine } from '@/types/metro';
 
 const RouteChips = () => {
-  const { busLines, visibleRoutes, selectedRoute, setSelectedRoute } = useMetro();
+  const {
+    busLines,
+    visibleRoutes,
+    selectedRoute,
+    setSelectedBusStop,
+    setSelectedRoute,
+  } = useMetro();
 
   const visibleBusLines = busLines.filter(line => visibleRoutes.includes(line.id));
 
-  const handleRouteClick = (line: any) => {
+  const handleRouteClick = (line: BusLine) => {
+    setSelectedBusStop(null);
+
     if (selectedRoute?.id === line.id) {
       setSelectedRoute(null);
     } else {
@@ -31,10 +40,10 @@ const RouteChips = () => {
             className={`px-3 py-2 rounded-full text-white font-bold shadow-lg min-w-[50px] min-h-[40px] text-sm pointer-events-auto transition-all flex items-center justify-center ${
               isSelected ? 'ring-4 ring-opacity-50' : ''
             }`}
-            style={{ 
+            style={{
               backgroundColor: line.color,
-              '--tw-ring-color': line.color
-            } as any}
+              boxShadow: isSelected ? `0 0 0 4px ${line.color}55` : undefined,
+            }}
           >
             {line.name}
           </motion.button>

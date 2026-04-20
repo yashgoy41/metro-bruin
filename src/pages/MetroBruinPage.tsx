@@ -6,7 +6,6 @@ import OpenStreetMap from '@/components/OpenStreetMap';
 import RouteChips from '@/components/RouteChips';
 import POIDetailSheet from '@/components/POIDetailSheet';
 import RouteDetailSheet from '@/components/RouteDetailSheet';
-import StopDetailSheet from '@/components/StopDetailSheet';
 
 const MetroBruinPage = () => {
   return (
@@ -18,7 +17,6 @@ const MetroBruinPage = () => {
           <RouteChips />
           <POIDetailSheet />
           <RouteDetailSheet />
-          <StopDetailSheet />
         </div>
       </div>
     </MetroProvider>

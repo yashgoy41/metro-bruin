@@ -1,96 +1,70 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useMemo, useState } from 'react';
+import { AnimatePresence, PanInfo, motion } from 'framer-motion';
 import { X, Star, MapPin, Clock, Navigation } from 'lucide-react';
 import { useMetro } from '@/contexts/MetroContext';
 import { Button } from '@/components/ui/button';
-import { TransitRouter } from '@/components/TransitRouter';
-import { set } from 'date-fns';
-import { BusLine } from '@/types/metro';
+import { findNearestStop, findTransitRoute } from '@/lib/transit-routing';
 
 const POIDetailSheet = () => {
   const [isExpanded, setIsExpanded] = useState(false);
-  
-  const { 
+
+  const {
     busLines,
-    selectedPOI, 
+    selectedPOI,
     selectedRoute,
-    setSelectedPOI, 
-    mapCenter, 
-    previousRoute, 
-    setPreviousRoute,
+    setSelectedPOI,
+    mapCenter,
     setSelectedRoute,
-    setSelectedBusStop
+    setSelectedBusStop,
   } = useMetro();
-  const { getRouteDirections } = TransitRouter();
 
-  const findNearestBusStop = () => {
-    if (!selectedPOI || !busLines || busLines.length === 0) return null;
+  const nearestStop = useMemo(() => {
+    if (!selectedPOI) {
+      return null;
+    }
 
-    let nearestStop = null;
-    let shortestDistance = Infinity;
-    let associatedLine: BusLine = null;
+    return findNearestStop(busLines, selectedPOI.coordinates);
+  }, [busLines, selectedPOI]);
 
-    busLines.forEach((line) => {
-      line.stops.forEach((stop) => {
-        const distance = Math.sqrt(
-          Math.pow(stop.coordinates[1] - selectedPOI.coordinates[1], 2) +
-          Math.pow(stop.coordinates[0] - selectedPOI.coordinates[0], 2)
-        );
-
-        if (distance < shortestDistance) {
-          shortestDistance = distance;
-          nearestStop = stop;
-          associatedLine = line;
-        }
-      });
-    });
-    
-    setSelectedBusStop(nearestStop);
-    setSelectedRoute(associatedLine);
-
-    return { stop: nearestStop, line: associatedLine };
-  };
+  const displayRoute = nearestStop?.line ?? selectedRoute;
 
   const handleGoClick = () => {
     if (!selectedPOI) return;
-    
-    // Use our transit router instead of Google Maps
-    const route = getRouteDirections(mapCenter, selectedPOI.coordinates);
-    
+
+    const route = findTransitRoute(busLines, mapCenter, selectedPOI.coordinates);
+
     if (route) {
-      // You could show route details in a new component or modal here
-      console.log('Route found:', route);
-      
-      // For now, let's show an alert with the route info
       alert(`Route found!\nDistance: ${route.distance}m\nDuration: ${Math.round(route.duration/60)} min\nInstructions: ${route.instructions.join(' → ')}`);
     } else {
-      // Fallback to Google Maps if no transit route found
-      const startingLocation = "UCLA, Los Angeles, CA";
+      const startingLocation = 'UCLA, Los Angeles, CA';
       const destinationAddress = selectedPOI.address;
-      
+
       const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(startingLocation)}&destination=${encodeURIComponent(destinationAddress)}&travelmode=transit`;
-      
-      window.open(mapsUrl, '_blank');
+
+      window.open(mapsUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
   const handleClose = () => {
-    setSelectedRoute(null);
     setSelectedBusStop(null);
     setSelectedPOI(null);
     setIsExpanded(false);
-    
-    // If there was a previous route, restore it (this will make the route sheet visible again)
-    if (previousRoute) {
-      setSelectedRoute(previousRoute);
-      setPreviousRoute(null);
-      // The scroll position will be restored automatically by RouteDetailSheet's effect
-    }
   };
 
-  const handleDragEnd = (event, info) => {
+  const handleRouteClick = () => {
+    if (!displayRoute) {
+      return;
+    }
+
+    setSelectedRoute(displayRoute);
+    setSelectedBusStop(nearestStop?.stop ?? null);
+    setSelectedPOI(null);
+    setIsExpanded(false);
+  };
+
+  const handleDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
     const threshold = -100; // Drag up threshold in pixels
-    
+
     if (info.offset.y < threshold) {
       setIsExpanded(true);
     } else if (info.offset.y > 100) {
@@ -175,25 +149,23 @@ const POIDetailSheet = () => {
                   <div className="flex items-center mb-4 text-gray-600">
                     <MapPin className="w-4 h-4 mr-2 flex-shrink-0" />
                     <span className="text-sm">
-                      Nearest Stop: {findNearestBusStop()?.stop?.name || 'No nearby stop found'} ({findNearestBusStop()?.line?.name || 'No associated line'})
+                      Nearest Stop: {nearestStop?.stop.name || 'No nearby stop found'} ({nearestStop?.line.name || 'No associated line'})
                     </span>
                   </div>
 
-                  {selectedRoute && selectedRoute.id && selectedRoute.color && (
+                  {displayRoute && displayRoute.id && displayRoute.color && (
                     <motion.button
-                      key={selectedRoute.id}
+                      key={displayRoute.id}
                       initial={{ scale: 0, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       exit={{ scale: 0, opacity: 0 }}
                       whileHover={{ scale: 1.05 }}
                       whileTap={{ scale: 0.95 }}
+                      onClick={handleRouteClick}
                       className="px-4 py-2 rounded-full text-white font-bold shadow-lg min-w-[60px] mb-4"
-                      style={{ 
-                        backgroundColor: selectedRoute.color,
-                        '--tw-ring-color': selectedRoute.color
-                      } as any}
+                      style={{ backgroundColor: displayRoute.color }}
                     >
-                      {selectedRoute.name}
+                      {displayRoute.name}
                     </motion.button>
                   )}
 
@@ -233,14 +205,16 @@ const POIDetailSheet = () => {
                     </motion.div>
                   )}
                 </div>
-                
-                <div className="lg:w-1/3">
-                  <img 
-                    src={selectedPOI.image} 
-                    alt={selectedPOI.name} 
-                    className="w-full h-32 lg:h-48 object-cover rounded-lg"
-                  />
-                </div>
+
+                {selectedPOI.image ? (
+                  <div className="lg:w-1/3">
+                    <img
+                      src={selectedPOI.image}
+                      alt={selectedPOI.name}
+                      className="w-full h-32 lg:h-48 object-cover rounded-lg"
+                    />
+                  </div>
+                ) : null}
               </div>
 
               {/* Drag instruction - only show when not expanded */}

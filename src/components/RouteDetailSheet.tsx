@@ -1,195 +1,167 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, useMotionValue, PanInfo } from 'framer-motion';
 import { X, Clock, ChevronRight, Star, MapPin, ArrowLeft } from 'lucide-react';
 import { useMetro } from '@/contexts/MetroContext';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { POI, Stop } from '@/types/metro';
+
+const getViewportHeight = (percentage: number) => (percentage / 100) * window.innerHeight;
 
 const RouteDetailSheet = () => {
-  const { 
-    selectedRoute, 
-    setSelectedRoute, 
-    setSelectedStop, 
+  const {
+    selectedRoute,
+    setSelectedRoute,
     setMapCenter,
     pois,
     selectedCategory,
     setSelectedPOI,
     selectedBusStop,
-    setPreviousRoute,
     routeSheetScrollPosition,
     setRouteSheetScrollPosition,
-    selectedPOI
+    selectedPOI,
   } = useMetro();
   const isMobile = useIsMobile();
-  
-  // Sheet drag states
-  const sheetRef = useRef<HTMLDivElement>(null);
-  const stopsListRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [sheetHeight, setSheetHeight] = useState(300); // Default height in pixels
   const y = useMotionValue(0);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const [highlightedStopId, setHighlightedStopId] = useState<string | null>(null);
 
-  // Snap points for the sheet (in vh) - adjusted for mobile
-  const snapPoints = {
-    peek: isMobile ? '20vh' : '25vh',
-    default: isMobile ? '35vh' : '40vh', 
-    expanded: isMobile ? '75vh' : '70vh'
-  };
+  const sheetHeights = useMemo(
+    () => ({
+      peek: getViewportHeight(isMobile ? 20 : 25),
+      default: getViewportHeight(isMobile ? 35 : 40),
+      expanded: getViewportHeight(isMobile ? 75 : 70),
+    }),
+    [isMobile],
+  );
+  const [sheetHeight, setSheetHeight] = useState(sheetHeights.default);
 
-  // Convert vh to pixels for calculations
-  const getPixelHeight = (vh: string) => {
-    const value = parseFloat(vh);
-    return (value / 100) * window.innerHeight;
-  };
-
-  const handleDragStart = () => {
-    setIsDragging(true);
-  };
-
-  const handleDragEnd = (event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    setIsDragging(false);
-    const currentHeight = getPixelHeight('40vh'); // Current default height
-    
-    // Determine which snap point to go to based on drag velocity and distance
-    if (info.velocity.y > 800 || info.offset.y > currentHeight * 0.5) {
-      // Close the sheet
-      setSelectedRoute(null);
-      setSelectedStopId(null);
-    } else if (info.velocity.y > 400 || info.offset.y > currentHeight * 0.25) {
-      // Snap to peek
-      setSheetHeight(getPixelHeight(snapPoints.peek));
-    } else if (info.velocity.y < -400 || info.offset.y < -currentHeight * 0.2) {
-      // Snap to expanded
-      setSheetHeight(getPixelHeight(snapPoints.expanded));
-    } else {
-      // Stay at default
-      setSheetHeight(getPixelHeight(snapPoints.default));
+  const stopPOIs = useMemo(() => {
+    if (!selectedRoute) {
+      return new Map<string, POI[]>();
     }
-    
-    // Reset y position
-    y.set(0);
-  };
 
-  const handleDrag = (event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    // Only allow dragging down from peek position, or up/down from other positions
-    if (info.offset.y < 0 && sheetHeight <= getPixelHeight(snapPoints.peek)) {
-      return;
-    }
-  };
+    const nextStopPOIs = new Map<string, POI[]>();
+    const categoryPOIs = pois.filter((poi) => poi.category === selectedCategory);
 
-  const assignPOIsToClosestStops = () => {
-    if (!selectedRoute) return new Map();
-
-    const stopPOIs = new Map<string, typeof pois>();
-    const categoryPOIs = pois.filter(poi => poi.category === selectedCategory);
-
-    // For each POI, find the closest stop
-    categoryPOIs.forEach(poi => {
-      let closestStop = null;
+    categoryPOIs.forEach((poi) => {
+      let closestStop: Stop | null = null;
       let minDistance = Infinity;
 
-      selectedRoute.stops.forEach(stop => {
+      selectedRoute.stops.forEach((stop) => {
         const latDiff = Math.abs(poi.coordinates[1] - stop.coordinates[1]);
         const lonDiff = Math.abs(poi.coordinates[0] - stop.coordinates[0]);
         const distance = Math.sqrt(latDiff * latDiff + lonDiff * lonDiff);
 
-        if (distance < minDistance && distance < 0.005) { // Within ~500m
+        if (distance < minDistance && distance < 0.005) {
           minDistance = distance;
           closestStop = stop;
         }
       });
 
       if (closestStop) {
-        const existingPOIs = stopPOIs.get(closestStop.id) || [];
-        stopPOIs.set(closestStop.id, [...existingPOIs, poi]);
+        const existingPOIs = nextStopPOIs.get(closestStop.id) || [];
+        nextStopPOIs.set(closestStop.id, [...existingPOIs, poi]);
       }
     });
 
-    return stopPOIs;
+    return nextStopPOIs;
+  }, [pois, selectedCategory, selectedRoute]);
+
+  const handleDragStart = () => {
+    setIsDragging(true);
   };
 
-  const handleStopClick = (stop: any) => {
-    // Save current scroll position before transitioning
-    if (stopsListRef.current) {
-      setRouteSheetScrollPosition(stopsListRef.current.scrollTop);
+  const handleDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    setIsDragging(false);
+    const currentHeight = sheetHeights.default;
+
+    if (info.velocity.y > 800 || info.offset.y > currentHeight * 0.5) {
+      setSelectedRoute(null);
+      setSelectedStopId(null);
+    } else if (info.velocity.y > 400 || info.offset.y > currentHeight * 0.25) {
+      setSheetHeight(sheetHeights.peek);
+    } else if (info.velocity.y < -400 || info.offset.y < -currentHeight * 0.2) {
+      setSheetHeight(sheetHeights.expanded);
+    } else {
+      setSheetHeight(sheetHeights.default);
     }
-    // Center map on the stop
+
+    y.set(0);
+  };
+
+  const handleStopClick = (stop: Stop) => {
+    if (scrollContainerRef.current) {
+      setRouteSheetScrollPosition(scrollContainerRef.current.scrollTop);
+    }
+
     setMapCenter(stop.coordinates);
     setSelectedStopId(stop.id);
-    setSheetHeight(getPixelHeight(snapPoints.expanded));
+    setSheetHeight(sheetHeights.expanded);
   };
 
   const handleBackClick = () => {
     setSelectedStopId(null);
-    setSheetHeight(getPixelHeight(snapPoints.default));
-    
-    // Restore scroll position after the view has transitioned
-    setTimeout(() => {
-      if (stopsListRef.current) {
-        stopsListRef.current.scrollTop = routeSheetScrollPosition;
+    setSheetHeight(sheetHeights.default);
+
+    window.setTimeout(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = routeSheetScrollPosition;
       }
-    }, 100); // Small delay to ensure the DOM has updated
+    }, 100);
   };
 
-  const handlePOIClick = (poi: any, event?: React.MouseEvent) => {
-    // Prevent event bubbling if this is called from within a stop click handler
+  const handlePOIClick = (poi: POI, event?: React.MouseEvent) => {
     if (event) {
       event.stopPropagation();
     }
-    
-    // Always save current scroll position before transitioning to POI
-    if (stopsListRef.current) {
-      setRouteSheetScrollPosition(stopsListRef.current.scrollTop);
+
+    if (scrollContainerRef.current) {
+      setRouteSheetScrollPosition(scrollContainerRef.current.scrollTop);
     }
-    
-    // Save the current route as previous route before hiding
-    if (selectedRoute) {
-      setPreviousRoute(selectedRoute);
-    }
-    
-    // Set the POI to show the POI sheet
+
     setSelectedPOI(poi);
     setMapCenter(poi.coordinates);
-    
-    // Don't close the route sheet - just let it be hidden by the POI sheet
   };
 
-  // Reset height and selection when route changes
   useEffect(() => {
     if (selectedRoute) {
-      setSheetHeight(getPixelHeight(snapPoints.default));
+      setSheetHeight(sheetHeights.default);
       setSelectedStopId(null);
       y.set(0);
     }
-  }, [selectedRoute]);
+  }, [selectedRoute, sheetHeights.default, y]);
 
-  // Restore scroll position when route sheet becomes visible again (POI sheet closes)
   useEffect(() => {
-    if (selectedRoute && !selectedPOI && stopsListRef.current && routeSheetScrollPosition > 0) {
-      // Small delay to ensure the DOM has updated
-      setTimeout(() => {
-        if (stopsListRef.current) {
-          stopsListRef.current.scrollTop = routeSheetScrollPosition;
-          // Clear the saved position after restoring
+    if (
+      selectedRoute &&
+      !selectedPOI &&
+      scrollContainerRef.current &&
+      routeSheetScrollPosition > 0
+    ) {
+      window.setTimeout(() => {
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = routeSheetScrollPosition;
           setRouteSheetScrollPosition(0);
         }
       }, 100);
     }
   }, [selectedRoute, selectedPOI, routeSheetScrollPosition, setRouteSheetScrollPosition]);
 
-  // Scroll to selected bus stop and highlight it
   useEffect(() => {
-    if (selectedBusStop && stopsListRef.current) {
-      const stopElement = stopsListRef.current.querySelector(`[data-stop-id="${selectedBusStop.id}"]`);
+    if (selectedBusStop && scrollContainerRef.current) {
+      const stopElement = scrollContainerRef.current.querySelector<HTMLElement>(
+        `[data-stop-id="${selectedBusStop.id}"]`,
+      );
+
       if (stopElement) {
         stopElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
         setHighlightedStopId(selectedBusStop.id);
-        
-        // Remove highlight after animation
-        const timer = setTimeout(() => {
+
+        const timer = window.setTimeout(() => {
           setHighlightedStopId(null);
-        }, 2000); // Duration matches the CSS animation
+        }, 2000);
 
         return () => clearTimeout(timer);
       }
@@ -198,18 +170,14 @@ const RouteDetailSheet = () => {
 
   if (!selectedRoute) return null;
 
-  const stopPOIs = assignPOIsToClosestStops();
   const selectedStop = selectedStopId ? selectedRoute.stops.find(s => s.id === selectedStopId) : null;
   const selectedStopPOIs = selectedStopId ? stopPOIs.get(selectedStopId) || [] : [];
-
-  // Hide the route sheet when POI is selected, but keep it mounted
   const isVisible = !selectedPOI;
 
   return (
     <AnimatePresence mode="wait">
       {selectedRoute && (
         <motion.div
-          ref={sheetRef}
           key={selectedRoute.id}
           initial={{ y: '100%' }}
           animate={{ 
@@ -235,7 +203,6 @@ const RouteDetailSheet = () => {
           dragElastic={{ top: 0, bottom: 0.2 }}
           dragMomentum={false}
           onDragStart={handleDragStart}
-          onDrag={handleDrag}
           onDragEnd={handleDragEnd}
           style={{ 
             y,
@@ -249,6 +216,7 @@ const RouteDetailSheet = () => {
           </div>
 
           <motion.div 
+            ref={scrollContainerRef}
             className="overflow-y-auto h-full pb-6"
             style={{ 
               touchAction: isDragging ? 'none' : 'pan-y'
@@ -310,7 +278,7 @@ const RouteDetailSheet = () => {
                   </div>
 
                   {/* Stops List */}
-                  <div className="space-y-1" ref={stopsListRef}>
+                  <div className="space-y-1">
                     {selectedRoute.stops.map((stop, index) => {
                       const nearbyPOIs = stopPOIs.get(stop.id) || [];
                       const isHighlighted = highlightedStopId === stop.id;

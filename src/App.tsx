@@ -1,14 +1,7 @@
 
-import { Toaster } from "@/components/ui/toaster";
-import { Toaster as Sonner } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { useEffect } from 'react';
 
 import MetroBruinPage from "./pages/MetroBruinPage";
-
-const queryClient = new QueryClient();
 
 const App = () => {
   // Handle mobile viewport height issues
@@ -29,20 +22,9 @@ const App = () => {
   }, []);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <div className="h-[100dvh] w-screen overflow-hidden fixed inset-0">
-          <Toaster />
-          <Sonner />
-          <BrowserRouter>
-            <Routes>
-              <Route path="/" element={<MetroBruinPage />} />
-              <Route path="*" element={<MetroBruinPage />} />
-            </Routes>
-          </BrowserRouter>
-        </div>
-      </TooltipProvider>
-    </QueryClientProvider>
+    <div className="fixed inset-0 h-[100dvh] w-screen overflow-hidden">
+      <MetroBruinPage />
+    </div>
   );
 };
 
